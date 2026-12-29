@@ -68,7 +68,14 @@ u8 read8(Emulator* emu, u16 address) {
 			if (address == WX) return emu->gpu.wx;
 
 			// APU registers
-			if (address == NR52) return emu->apu.nr52;
+			if (address == NR52) {
+				u8 status = (emu->apu.nr52 & 0x80) | 0x70;
+				if (emu->apu.channel[0].enabled) status |= 1 << 0;
+				if (emu->apu.channel[1].enabled) status |= 1 << 1;
+				if (emu->apu.channel[2].enabled) status |= 1 << 2;
+				if (emu->apu.channel[3].enabled) status |= 1 << 3;
+				return status;
+			}
 		}
 		// fall through
 	default:
@@ -185,17 +192,40 @@ void write8(Emulator* emu, u16 address, u8 data) {
 
 			// APU registers
 			if (address == NR52) {
-				emu->apu.nr52 = data & 0b10000000;
+				if ((emu->apu.nr52 & 0x80) && !(data & 0x80)) {
+					apu_power_off(&emu->apu);
+				}
+				else if (!(emu->apu.nr52 & 0x80) && (data & 0x80)) {
+					emu->apu.div_apu_counter = 0;
+					emu->apu.nr52 = 0x80;
+				}
 				return;
 			}
 			if (emu->apu.nr52 & 0b10000000) {
+				if (address == NR50) {
+					emu->apu.nr50 = data;
+					return;
+				}
 				if (address == NR51) {
 					emu->apu.nr51 = data;
 					return;
 				}
+				if (address == NR10) {
+					emu->apu.nr10 = data;
+					emu->apu.sweep_period = (data >> 4) & 0x07;
+					bool new_negate = (data & 0x08) != 0;
+					if (emu->apu.sweep_negate_used && !new_negate) {
+						emu->apu.channel[0].enabled = false;
+					}
+					emu->apu.sweep_negate = new_negate;
+					emu->apu.sweep_shift = data & 0x07;
+					return;
+				}
 				if (address == NR11) {
+					emu->apu.nr11 = data;
 					emu->apu.channel[0].wave_select = (data & 0b11000000) >> 6;
-					emu->apu.channel[0].length = data & 0b0011111;
+					emu->apu.channel[0].length = data & 0b00111111;
+					emu->apu.channel[0].length_timer = data & 0b00111111;
 					return;
 				}
 				if (address == NR12) {
@@ -204,6 +234,7 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					emu->apu.channel[0].env_dir = data & 0b00001000;
 					emu->apu.channel[0].env_sweep_pace = data & 0b00000111;
 					emu->apu.channel[0].dac_enable = data & 0b11111000;
+					if (!emu->apu.channel[0].dac_enable) emu->apu.channel[0].enabled = false;
 					return;
 				}
 				if (address == NR13) {
@@ -221,14 +252,15 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					emu->apu.channel[0].length_enabled = data & 0b01000000;
 					if (data & 0b10000000) {
 						emu->apu.channel[0].wave_index = 0;
-						trigger_channel(&emu->apu.channel[0]);
+						trigger_channel_1(&emu->apu);
 					}
 					return;
 				}
 				if (address == NR21) {
 					emu->apu.nr21 = data;
 					emu->apu.channel[1].wave_select = (data & 0b11000000) >> 6;
-					emu->apu.channel[1].length = data & 0b0011111;
+					emu->apu.channel[1].length = data & 0b00111111;
+					emu->apu.channel[1].length_timer = data & 0b00111111;
 					return;
 				}
 				if (address == NR22) {
@@ -237,6 +269,7 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					emu->apu.channel[1].env_dir = data & 0b00001000;
 					emu->apu.channel[1].env_sweep_pace = data & 0b00000111;
 					emu->apu.channel[1].dac_enable = data & 0b11111000;
+					if (!emu->apu.channel[1].dac_enable) emu->apu.channel[1].enabled = false;
 					return;
 				}
 				if (address == NR23) {
@@ -262,11 +295,13 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					bool enabled = data & 0x80;
 					emu->apu.nr30 = data & 0x80;
 					emu->apu.channel[2].dac_enable = enabled;
+					if (!enabled) emu->apu.channel[2].enabled = false;
 					return;
 				}
 				if (address == NR31) {
 					emu->apu.nr31 = data;
 					emu->apu.channel[2].length = data;
+					emu->apu.channel[2].length_timer = data;
 					return;
 				}
 				if (address == NR32) {
@@ -288,9 +323,8 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					emu->apu.channel[2].frequency = frequency;
 					emu->apu.channel[2].length_enabled = data & 0b01000000;
 					if (data & 0b10000000) {
-						emu->apu.channel[2].wave_index = 1;
-						emu->apu.channel[2].env_dir = true;
-						trigger_channel(&emu->apu.channel[2]);
+						emu->apu.channel[2].wave_index = 0;
+						trigger_channel_3(&emu->apu.channel[2]);
 					}
 					return;
 				}
@@ -300,7 +334,9 @@ void write8(Emulator* emu, u16 address, u8 data) {
 				}
 				if (address == NR41) {
 					emu->apu.nr41 = data;
-					emu->apu.channel[3].length = data & 0b0011111;
+					emu->apu.channel[3].length = data & 0b00111111;
+					emu->apu.channel[3].length_timer = data & 0b00111111;
+					return;
 				}
 				if (address == NR42) {
 					emu->apu.nr42 = data;
@@ -308,6 +344,7 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					emu->apu.channel[3].env_dir = data & 0b00001000;
 					emu->apu.channel[3].env_sweep_pace = data & 0b00000111;
 					emu->apu.channel[3].dac_enable = data & 0b11111000;
+					if (!emu->apu.channel[3].dac_enable) emu->apu.channel[3].enabled = false;
 					return;
 				}
 				if (address == NR43) {
@@ -318,18 +355,6 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					emu->apu.lfsr_clock_shift = clock_shift;
 					emu->apu.lfsr_width = width;
 					emu->apu.lfsr_clock_divider = divider;
-					u8 div_value;
-					switch (emu->apu.lfsr_clock_divider) {
-					case 0: div_value = 8; break;
-					case 1: div_value = 16; break;
-					case 2: div_value = 32; break;
-					case 3: div_value = 48; break;
-					case 4: div_value = 64; break;
-					case 5: div_value = 80; break;
-					case 6: div_value = 96; break;
-					case 7: div_value = 112; break;
-					default: div_value = 8;
-					}
 					emu->apu.channel[3].frequency = (divider > 0 ? (divider << 4) : 8) << clock_shift;
 					return;
 				}
@@ -337,7 +362,7 @@ void write8(Emulator* emu, u16 address, u8 data) {
 					emu->apu.nr44 = data;
 					emu->apu.channel[3].length_enabled = data & 0b01000000;
 					if (data & 0b10000000) {
-						emu->apu.lfsr = 0xFFFF;
+						emu->apu.lfsr = 0x7FFF;
 						trigger_channel(&emu->apu.channel[3]);
 					}
 					return;

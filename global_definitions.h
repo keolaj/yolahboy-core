@@ -119,7 +119,7 @@ typedef struct _channel {
 
 	bool length_enabled;
 	u8 length;
-	u8 length_timer;
+	u16 length_timer;
 
 	bool dac_enable;
 
@@ -168,12 +168,23 @@ typedef struct _apu {
 	bool sweep_enabled;
 	u16 sweep_freq_shadow;
 	int sweep_timer;
+	u8 sweep_period;
+	bool sweep_negate;
+	u8 sweep_shift;
+	bool sweep_negate_used;
 
 	int sample_rate;
 	int sample_counter;
 
 	int buffer_size;
 	int buffer_position;
+
+	float hp_capacitor_left;
+	float hp_capacitor_right;
+	float hp_charge_factor;
+	double mix_accum_left;
+	double mix_accum_right;
+	int mix_accum_cycles;
 
 	u16 lfsr;
 	u8 lfsr_clock_shift;

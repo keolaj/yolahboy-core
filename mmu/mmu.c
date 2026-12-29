@@ -4,6 +4,7 @@
 #include "mmu.h"
 #include "../apu/apu.h"
 #include "../controller/controller.h"
+#include "../timer/timer.h"
 #include "./cartridge.h"
 
 void init_mmu(Mmu* mem) {
@@ -56,6 +57,9 @@ u8 read8(Emulator* emu, u16 address) {
 			if (address == 0xFF00) {
 				return joypad_return(emu->controller, mem->memory[address]);
 			}
+			if (address == DIV) return (u8)(emu->timer.clock >> 8);
+			if (address == TAC) return mem->memory[TAC] | 0xF8;
+			if (address == IF) return mem->memory[IF] | 0xE0;
 
 			// GPU registers
 			if (address == STAT) return emu->gpu.stat;
@@ -160,8 +164,15 @@ void write8(Emulator* emu, u16 address, u8 data) {
 			}
 
 			if (address == DIV) {
-				mem->memory[address] = 0;
-				emu->timer.clock = 0;
+				timer_reset_div(emu);
+				return;
+			}
+			if (address == TIMA) {
+				timer_write_tima(emu, data);
+				return;
+			}
+			if (address == TAC) {
+				timer_write_tac(emu, data);
 				return;
 			}
 

@@ -220,6 +220,8 @@ typedef struct {
 	u16 clock;
 	TimerMode mode;
 	bool old_and;
+	bool overflow_pending;
+	int overflow_delay;
 } Timer;
 
 typedef enum {

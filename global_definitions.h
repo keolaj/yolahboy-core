@@ -1,8 +1,9 @@
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef unsigned char u8;
-typedef char i8;
+typedef signed char i8;
 typedef short i16;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -190,8 +191,11 @@ typedef struct _apu {
 #define MBC1_RAM 2
 #define MBC1_RAM_BATTERY 3
 #define MBC2 4
+#define MBC3_TIMER_BATTERY 0x0F
 #define MBC3_TIMER_RAM_BATTERY 0x10
 #define MBC3 0x11
+#define MBC3_RAM 0x12
+#define MBC3_RAM_BATTERY 0x13
 #define RTC_REGISTER 4
 
 typedef enum {
@@ -220,6 +224,23 @@ typedef enum {
 #define BANKMODEADVANCED true
 
 typedef struct {
+	u8 seconds;
+	u8 minutes;
+	u8 hours;
+	u8 days_low;
+	u8 days_high;
+
+	u8 latched_seconds;
+	u8 latched_minutes;
+	u8 latched_hours;
+	u8 latched_days_low;
+	u8 latched_days_high;
+
+	u8 latch_state;
+	u32 cycle_counter;
+} Rtc;
+
+typedef struct {
 	u8* rom;
 	u8* ram;
 	u8 type;
@@ -227,10 +248,11 @@ typedef struct {
 	u16 ram_bank;
 	int rom_size;
 	int ram_size;
-	u8 num_rom_banks;
+	u32 num_rom_banks;
 	bool banking_mode;
 	bool ram_enabled;
 	u8 cgb_flag;
+	Rtc rtc;
 } Cartridge;
 
 typedef struct _Mmu {

@@ -1,8 +1,10 @@
+#include <string.h>
 #include "emulator.h"
 #include "global_definitions.h"
 #include "./timer/timer.h"
 #include "./cpu/cpu.h"
 #include "./mmu/mmu.h"
+#include "./mmu/cartridge.h"
 #include "./cpu/operations.h"
 #include "./gpu/gpu.h"
 #include "./apu/apu.h"
@@ -42,6 +44,7 @@ int step(Emulator* emu) {
 	timer_step(emu, c.t_cycles);
 	gpu_step(emu, c.t_cycles);
 	apu_step(&emu->apu, c.t_cycles);
+	cart_step(&emu->mmu.cartridge, c.t_cycles);
 
 	return 0;
 }

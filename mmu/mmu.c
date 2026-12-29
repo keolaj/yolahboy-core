@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "Mmu.h"
+#include "mmu.h"
 #include "../apu/apu.h"
 #include "../controller/controller.h"
 #include "./cartridge.h"
@@ -14,6 +14,7 @@ void init_mmu(Mmu* mem) {
 	mem->cartridge.ram_bank = 0;
 	mem->cartridge.banking_mode = BANKMODESIMPLE;
 	mem->cartridge.ram_enabled = false;
+	mem->cartridge.rtc.latch_state = 0xFF;
 
 	mem->memory = (u8*)calloc(0x10000, sizeof(u8));
 	if (mem->memory == NULL) {
@@ -140,10 +141,10 @@ void write8(Emulator* emu, u16 address, u8 data) {
 		else if (address >= 0xFF00 && address <= 0xFF7F) {
 			// IO Registers
 			if (address == DMA) {
-				data &= 0xDF;
-				u16 src_addr = data << 8;
-				for (int i = 0; i < 0x9F; ++i) {
-					mem->memory[0xFE00 + i] = mem->memory[src_addr + i];
+				u16 src_page = (data <= 0xDF) ? data : (u8)(data - 0x20);
+				u16 src_addr = (u16)(src_page << 8);
+				for (int i = 0; i < 0xA0; ++i) {
+					mem->memory[0xFE00 + i] = read8(emu, (u16)(src_addr + i));
 				}
 				return;
 			}
@@ -358,6 +359,15 @@ void write8(Emulator* emu, u16 address, u8 data) {
 	}
 }
 
+int load_bootrom_from_memory(Mmu* mem, const u8* data, size_t size) {
+	if (mem == NULL || data == NULL || size < 0x100) {
+		return -1;
+	}
+	memcpy(mem->bios, data, 0x100);
+	mem->in_bios = true;
+	return 0;
+}
+
 int load_bootrom(Mmu* mem, const char* path) {
 	FILE* fp;
 	fp = fopen(path, "rb");
@@ -365,52 +375,36 @@ int load_bootrom(Mmu* mem, const char* path) {
 		return -1;
 	}
 	fread(mem->bios, sizeof(u8), 0x100, fp);
+	fclose(fp);
 	return 0;
 }
 
-int load_rom(Mmu* mem, const char* path) { // I believe this is working
-	FILE* fp;
-	fp = fopen(path, "rb");
-	if (fp == NULL) {
+int load_rom_from_memory(Mmu* mem, const u8* data, size_t size) {
+	if (mem == NULL || data == NULL || size < 0x150) {
 		return -1;
 	}
-	memset(mem->memory, 0, sizeof(mem->memory));
+	if (mem->cartridge.rom) free(mem->cartridge.rom);
+	if (mem->cartridge.ram) free(mem->cartridge.ram);
+	memset(&mem->cartridge, 0, sizeof(Cartridge));
+	mem->cartridge.rom_bank = 1;
+	mem->cartridge.ram_bank = 0;
+	mem->cartridge.banking_mode = BANKMODESIMPLE;
+	mem->cartridge.ram_enabled = false;
+	mem->cartridge.rtc.latch_state = 0xFF;
 
-	u8 cart_type_val;
-	if (fseek(fp, 0x147, SEEK_SET) != 0) {
-		fclose(fp);
-		return -1;
-	}
-	fread(&cart_type_val, sizeof(u8), 1, fp);
-	rewind(fp);
-
-	mem->cartridge.type = cart_type_val;
-
-	u8 rom_size_val; // read rom file into mem->cartridge.rom
-	if (fseek(fp, 0x148, SEEK_SET) != 0) {
-		fclose(fp);
-		return -1;
-	}
-	if (fread(&rom_size_val, sizeof(u8), 1, fp) != 1) {
-		fclose(fp);
-		return -1;
-	}
-	rewind(fp);
-
+	mem->cartridge.type = data[0x147];
+	u8 rom_size_val = data[0x148];
 	int rom_size = (BANKSIZE * 2) * (1 << rom_size_val);
+	if ((int)size > rom_size) rom_size = (int)size;
 	mem->cartridge.rom_size = rom_size;
-	mem->cartridge.num_rom_banks = rom_size / BANKSIZE;
-	mem->cartridge.rom = (u8*)malloc(sizeof(u8) * rom_size);
+	mem->cartridge.num_rom_banks = (u32)(rom_size / BANKSIZE);
+	mem->cartridge.rom = (u8*)calloc(rom_size, sizeof(u8));
 	if (mem->cartridge.rom == NULL) {
 		return -1;
 	}
-	fread(mem->cartridge.rom, sizeof(u8), rom_size, fp);
-	rewind(fp);
+	memcpy(mem->cartridge.rom, data, size < (size_t)rom_size ? size : (size_t)rom_size);
 
-	u8 ram_size_val;
-	fseek(fp, 0x149, SEEK_SET);
-	fread(&ram_size_val, sizeof(u8), 1, fp);
-	rewind(fp);
+	u8 ram_size_val = data[0x149];
 	int actual_ram_size;
 	switch (ram_size_val) {
 	case 0:
@@ -437,15 +431,41 @@ int load_rom(Mmu* mem, const char* path) { // I believe this is working
 	}
 	mem->cartridge.ram_size = actual_ram_size;
 	if (actual_ram_size) {
-		mem->cartridge.ram = (u8*)malloc(sizeof(u8) * actual_ram_size);
+		mem->cartridge.ram = (u8*)calloc(actual_ram_size, sizeof(u8));
 		if (mem->cartridge.ram == NULL) {
 			return -1;
 		}
-		memset(mem->cartridge.ram, 0, actual_ram_size);
 	}
+	return 0;
+}
+
+int load_rom(Mmu* mem, const char* path) { // I believe this is working
+	FILE* fp = fopen(path, "rb");
+	if (fp == NULL) {
+		return -1;
+	}
+	fseek(fp, 0, SEEK_END);
+	long file_size = ftell(fp);
+	rewind(fp);
+	if (file_size < 0x150) {
+		fclose(fp);
+		return -1;
+	}
+	u8* buf = (u8*)malloc((size_t)file_size);
+	if (buf == NULL) {
+		fclose(fp);
+		return -1;
+	}
+	size_t read_bytes = fread(buf, sizeof(u8), (size_t)file_size, fp);
 	fclose(fp);
 
-	if (mem->cartridge.type == MBC1_RAM_BATTERY) {
+	int ret = load_rom_from_memory(mem, buf, read_bytes);
+	free(buf);
+	if (ret < 0) {
+		return ret;
+	}
+
+	if (cart_has_battery(mem->cartridge.type) && mem->cartridge.ram != NULL) {
 		load_save(mem, path);
 	}
 
@@ -453,13 +473,16 @@ int load_rom(Mmu* mem, const char* path) { // I believe this is working
 }
 
 int load_save(Mmu* mem, const char* path) {
+	if (mem->cartridge.ram == NULL || mem->cartridge.ram_size <= 0) return -1;
 	FILE* fp;
 	fp = fopen("game.sav", "rb");
 
 	if (fp == NULL) {
 		return -1;
 	}
-	if (fread(mem->cartridge.ram, sizeof(u8), mem->cartridge.ram_size, fp) == mem->cartridge.ram_size) {
+	size_t read_bytes = fread(mem->cartridge.ram, sizeof(u8), mem->cartridge.ram_size, fp);
+	fclose(fp);
+	if (read_bytes == (size_t)mem->cartridge.ram_size) {
 		return 0;
 	}
 	else {
@@ -470,7 +493,7 @@ int load_save(Mmu* mem, const char* path) {
 void destroy_mmu(Mmu* mem) {
 	if (mem == NULL) return;
 
-	if (mem->cartridge.type == MBC1_RAM_BATTERY || mem->cartridge.type == 0x13) {
+	if (cart_has_battery(mem->cartridge.type) && mem->cartridge.ram != NULL && mem->cartridge.ram_size > 0) {
 		FILE* fp = fopen("game.sav", "wb");
 		if (fp == NULL) {
 		}

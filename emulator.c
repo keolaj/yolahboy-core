@@ -73,4 +73,18 @@ void skip_bootrom(Emulator* emu) {
 	emu->cpu.registers.pc = 0x0100;
 
 	emu->mmu.in_bios = false;
+
+	emu->gpu.lcdc = 0x91;
+	emu->gpu.stat = 0x85;
+	emu->timer.clock = 0xABCC;
+	if (emu->mmu.memory != NULL) {
+		emu->mmu.memory[DIV] = (u8)(emu->timer.clock >> 8);
+		emu->mmu.memory[IF] = 0xE1;
+		emu->mmu.memory[BGP] = 0xFC;
+		emu->mmu.memory[OBP0] = 0xFF;
+		emu->mmu.memory[OBP1] = 0xFF;
+	}
+	emu->apu.nr52 = 0x80;
+	emu->apu.nr50 = 0x77;
+	emu->apu.nr51 = 0xF3;
 }

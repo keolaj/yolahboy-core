@@ -1,3 +1,4 @@
+#include <string.h>
 #include "cpu.h"
 #include "../controller/controller.h"
 
@@ -576,8 +577,8 @@ void CALL_impl(Emulator* emu, Operation* op) {
 	if (condition_passed(emu, op)) {
 		push(emu, emu->cpu.registers.pc);
 		jump(emu, addr);
+		run_secondary(emu, op);
 	}
-	run_secondary(emu, op);
 }
 
 void BIT_impl(Emulator* emu, Operation* op) {
@@ -777,7 +778,7 @@ bool should_run_interrupt(Emulator* emu) {
 	u8 interrupt_flag = emu->mmu.memory[IF];
 	u8 interrupt_enable = emu->mmu.memory[IE];
 	
-	if ((interrupt_flag & interrupt_enable)) {
+	if ((interrupt_flag & interrupt_enable & 0x1F)) {
 		emu->cpu.halted = false;
 		if (emu->cpu.IME) return true;
 		else return false;
@@ -827,7 +828,12 @@ void run_interrupt(Emulator* emu) {
 }
 
 Cycles cpu_step(Emulator* emu, Operation op) {
-	++emu->cpu.registers.pc;
+	if (emu->cpu.halt_bug) {
+		emu->cpu.halt_bug = false;
+	}
+	else {
+		++emu->cpu.registers.pc;
+	}
 
 	if (emu->cpu.registers.pc == 0x101) {
 		emu->mmu.in_bios = false;
@@ -836,9 +842,16 @@ Cycles cpu_step(Emulator* emu, Operation op) {
 	switch (op.type) {
 	case NOP:
 		break;
-	case HALT:
-		emu->cpu.halted = true;
+	case HALT: {
+		u8 pending = emu->mmu.memory[IF] & emu->mmu.memory[IE] & 0x1F;
+		if (!emu->cpu.IME && pending != 0) {
+			emu->cpu.halt_bug = true;
+		}
+		else {
+			emu->cpu.halted = true;
+		}
 		break;
+	}
 	case LD:
 		LD_impl(emu, &op);
 		break;

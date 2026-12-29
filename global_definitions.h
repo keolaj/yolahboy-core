@@ -312,6 +312,7 @@ typedef struct {
 typedef struct {
 	Registers registers;
 	bool halted;
+	bool halt_bug;
 	bool IME;
 	bool should_update_IME;
 	bool update_IME_value;

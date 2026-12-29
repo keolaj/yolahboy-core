@@ -229,7 +229,7 @@ void handle_hblank(Emulator* emu) {
 		else {
 			emu->gpu.stat &= ~(1 << 2);
 		}
-		if (emu->gpu.ly == 143) {
+		if (emu->gpu.ly == 144) {
 			u8 interrupt = read8(emu, IF);
 			write8(emu, IF, interrupt | VBLANK_INTERRUPT);
 			emu->gpu.mode = VBLANK;
